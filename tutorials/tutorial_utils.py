@@ -246,6 +246,39 @@ def make_hydro(nx, ny=1, box=1.0, gamma=5.0 / 3.0, riemann=None, recon=None, int
                    use_mol=True, integrator=integrator)
     return eq, sim
 
+def make_hydro_3D(nx, ny=1, box=1.0, gamma=5.0 / 3.0, riemann=None, recon=None, integrator="RK2",
+               cfl=0.4, max_steps=20000, nz=1):
+    """Build a periodic HLLC/MUSCL3 hydro solver on an nx x ny x nz box."""
+    import diffhydro as dh
+    eq = dh.equationmanager.EquationManager()
+    eq.mesh_shape = [nx, ny, nz]
+    eq.gamma, eq.cfl = gamma, cfl
+    riemann = riemann if riemann is not None else dh.HLLC
+    flux = dh.ConvectiveFlux(eq, riemann(equation_manager=eq, signal_speed=dh.signal_speed_Rusanov),
+                             recon if recon is not None else dh.MUSCL3(limiter="VANLEER"),
+                             ignore_singleton_axes=True)
+    flux.dx_o = box / nx
+    sim = dh.hydro(n_super_step=max_steps, fluxes=[flux], forces=[], max_dt=1.0,
+                   use_mol=True, integrator=integrator)
+    return eq, sim
+
+
+def make_hydro_with_gravity(nx, ny=1, box=1.0, gamma=5.0 / 3.0, riemann=None, recon=None, integrator="RK2",
+               cfl=0.4, max_steps=20000):
+    """EquationManager + periodic HLLC/MUSCL3 diffhydro solver on an nx x ny box of side `box`."""
+    import diffhydro as dh
+    eq = dh.equationmanager.EquationManager()
+    eq.mesh_shape = [nx, ny, 1]
+    eq.gamma, eq.cfl = gamma, cfl
+    riemann = riemann if riemann is not None else dh.HLLC
+    flux = dh.ConvectiveFlux(eq, riemann(equation_manager=eq, signal_speed=dh.signal_speed_Rusanov),
+                             recon if recon is not None else dh.MUSCL3(limiter="VANLEER"),
+                             ignore_singleton_axes=True)
+    flux.dx_o = box / nx
+    gravity = dh.physics.gravity.FFTSelfGravityForce(eq, G=1.0, subtract_mean=True, dx=flux.dx_o)
+    sim = dh.hydro(n_super_step=max_steps, fluxes=[flux], forces=[gravity], max_dt=1.0,
+                   use_mol=True, integrator=integrator)
+    return eq, sim
 
 def make_turbulent_ic(n, mach=1.0, kcut=8.0, pslope=-2.0, solenoidal_fraction=0.5, gamma=5.0 / 3.0):
     """Differentiable map w (2, n, n) -> primitive state W (5, n, n, 1) of a turbulent 2D gas.
@@ -274,6 +307,44 @@ def make_turbulent_ic(n, mach=1.0, kcut=8.0, pslope=-2.0, solenoidal_fraction=0.
         vy = mach * jnp.fft.ifft2(fc * gy * wc - fs * gx * ws).real
         one = jnp.ones((n, n), vx.dtype)
         return jnp.stack([one, vx, vy, 0.0 * vx, p0 * one])[..., None]
+
+    return ic
+
+
+def make_turbulent_ic_3d(n, mach=1.0, kcut=8.0, pslope=-2.0,
+                         solenoidal_fraction=0.5, gamma=5.0 / 3.0):
+    """Map four white-noise fields to a band-limited 3D compressive/solenoidal velocity."""
+    k1 = 2.0 * np.pi * np.fft.fftfreq(n, d=1.0 / n)
+    kx, ky, kz = np.meshgrid(k1, k1, k1, indexing="ij")
+    k = np.sqrt(kx**2 + ky**2 + kz**2)
+    kint = k / (2.0 * np.pi)
+    nonzero = k > 0
+    safe_k = np.where(nonzero, k, 1.0)
+    safe_kint = np.where(nonzero, kint, 1.0)
+    amp = np.where(nonzero, safe_kint ** (pslope / 2) * np.exp(-0.5 * (safe_kint / kcut) ** 2), 0.0)
+    khat = [jnp.asarray(np.where(nonzero, component / safe_k, 0.0), jnp.float32)
+            for component in (kx, ky, kz)]
+    amp = jnp.asarray(amp, jnp.float32)
+    compressive_fraction = np.sqrt(1.0 - solenoidal_fraction)
+    solenoidal_fraction = np.sqrt(solenoidal_fraction)
+    one = jnp.ones((n, n, n), jnp.float32)
+
+    def ic(noise):
+        noise_hat = jnp.fft.fftn(noise, axes=(-3, -2, -1))
+        scalar_hat = noise_hat[0]
+        vector_hat = noise_hat[1:4]
+        compressive_hat = jnp.stack([1j * k_component * amp * scalar_hat for k_component in khat])
+        solenoidal_hat = jnp.stack([
+            1j * amp * (khat[1] * vector_hat[2] - khat[2] * vector_hat[1]),
+            1j * amp * (khat[2] * vector_hat[0] - khat[0] * vector_hat[2]),
+            1j * amp * (khat[0] * vector_hat[1] - khat[1] * vector_hat[0]),
+        ])
+        compressive = jnp.fft.ifftn(compressive_hat, axes=(-3, -2, -1)).real
+        solenoidal = jnp.fft.ifftn(solenoidal_hat, axes=(-3, -2, -1)).real
+        compressive /= jnp.sqrt(jnp.mean(jnp.sum(compressive**2, axis=0)) + 1e-8)
+        solenoidal /= jnp.sqrt(jnp.mean(jnp.sum(solenoidal**2, axis=0)) + 1e-8)
+        velocity = mach * (compressive_fraction * compressive + solenoidal_fraction * solenoidal)
+        return jnp.stack([one, velocity[0], velocity[1], velocity[2], one / gamma])
 
     return ic
 

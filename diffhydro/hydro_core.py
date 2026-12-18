@@ -120,7 +120,8 @@ class hydro:
                 integrator="RK2",
                 snapshot_every: int | None = None,
                 snapshot_dir: str = "snapshots",
-                track_time: bool = True):
+                track_time: bool = True,
+                dx_o: float | None = None):
         #parameters that are held constant per run (i.e. probably don't want to take derivatives with respect to...)
    #     self.init_dt = init_dt # tiny starting timestep to smooth out anything too sharp
         self.splitting_schemes = splitting_schemes #strang splitting for x,y,z sweeps
@@ -130,7 +131,8 @@ class hydro:
         self.n_super_step = n_super_step
         self.fluxes = fluxes
         self.forces = forces
-        self.dx_o = 1.0
+        flux_dx = getattr(self.fluxes[0], "dx_o", 1.0) if self.fluxes else 1.0
+        self.dx_o = float(flux_dx if dx_o is None else dx_o)
         self.use_mol = use_mol
         self.integrator = INTEGRATOR_DICT[integrator]  # callable
         self._integrator_name = integrator
@@ -901,5 +903,6 @@ class hydro:
                     "boundary":self.boundary,
                    "splitting_schemes":self.splitting_schemes,
                     "fluxes":self.fluxes,"forces":self.forces,
-                "use_mol":self.use_mol,"use_ct":self.use_ct, "pmesh_shape":self.pmesh_shape}  # static values
+                "use_mol":self.use_mol,"use_ct":self.use_ct, "pmesh_shape":self.pmesh_shape,
+                    "dx_o":self.dx_o}  # static values
         return (children, aux_data)

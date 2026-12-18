@@ -28,7 +28,8 @@ class hydro:
                  maxjit=True,
                  use_mol=True,
                  use_ct=True,
-                 integrator="RK2"):
+                 integrator="RK2",
+                 dx_o=None):
         #parameters that are held constant per run (i.e. probably don't want to take derivatives with respect to...)
         self.splitting_schemes = splitting_schemes #strang splitting for x,y,z sweeps
         self.max_dt = max_dt
@@ -40,7 +41,8 @@ class hydro:
         self.fluxes = fluxes or []
         self.forces = forces or []
         self.maxjit = maxjit
-        self.dx_o = 1.0
+        flux_dx = getattr(self.fluxes[0], "dx_o", 1.0) if self.fluxes else 1.0
+        self.dx_o = float(flux_dx if dx_o is None else dx_o)
         self.timescale = jnp.zeros(self.n_super_step)
         self.use_mol = use_mol
         self.integrator = INTEGRATOR_DICT[integrator]  # callable

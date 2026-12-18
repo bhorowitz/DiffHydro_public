@@ -6,6 +6,28 @@ import diffhydro as dh
 from diffhydro.physics.gravity import MGSelfGravityForce, FFTSelfGravityForce 
 from diffhydro.prob_gen.blobs import make_gaussian_blob_rho 
 
+
+def test_hydro_uses_and_preserves_flux_spacing():
+    eq = dh.equationmanager.EquationManager()
+    eq.mesh_shape = [8, 1, 1]
+    solver = dh.HLLC(equation_manager=eq, signal_speed=dh.signal_speed_Rusanov)
+    flux = dh.ConvectiveFlux(eq, solver, dh.WENO1())
+    flux.dx_o = 0.125
+
+    sim = dh.hydro(fluxes=[flux], forces=[])
+    assert sim.dx_o == 0.125
+
+    children, aux_data = sim.tree_flatten()
+    restored = dh.hydro.tree_unflatten(aux_data, children)
+    assert restored.dx_o == 0.125
+
+    explicit_spacing = dh.hydro(fluxes=[flux], forces=[], dx_o=0.25)
+    assert explicit_spacing.dx_o == 0.25
+
+    ct_sim = dh.hydro_ct(fluxes=[flux], forces=[])
+    assert ct_sim.dx_o == 0.125
+
+
 def test_selfgravity_timestep_decreases_with_peak_density():
     shape = (16, 16, 16)
     eq = dh.equationmanager.EquationManager()
