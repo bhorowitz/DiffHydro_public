@@ -96,10 +96,9 @@ class FFTSelfGravityForce:
 
         # ----- Precompute k-grids for rFFT (half-spectrum on last axis) -----
         nx, ny, nz = self.eq.mesh_shape
-        # Full-grid spacing doesn't matter if you keep consistent units; 
-        kx = jnp.fft.fftfreq(nx, d=1.0) * (2.0 * jnp.pi)
-        ky = jnp.fft.fftfreq(ny, d=1.0) * (2.0 * jnp.pi)
-        kz_r = jnp.fft.rfftfreq(nz, d=1.0) * (2.0 * jnp.pi)        # half-spectrum last axis
+        kx = jnp.fft.fftfreq(nx, d=self.dx) * (2.0 * jnp.pi)
+        ky = jnp.fft.fftfreq(ny, d=self.dx) * (2.0 * jnp.pi)
+        kz_r = jnp.fft.rfftfreq(nz, d=self.dx) * (2.0 * jnp.pi)    # half-spectrum last axis
 
         kx = kx.astype(jnp.float32)
         ky = ky.astype(jnp.float32)

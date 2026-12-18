@@ -14,13 +14,15 @@ class ConvectiveFlux:
                  EquationManager,
                  Solver,
                  Recon,
-                 positivity=True
+                 positivity=True,
+                 ignore_singleton_axes=False
                  ):
         self.eq_manage = EquationManager
         self.solver = Solver
         self.recon = Recon
 
         self.positivity = positivity
+        self.ignore_singleton_axes = ignore_singleton_axes
         self.positivity_stencil = recon.WENO1()
         self.dx_o = 1
 
@@ -139,33 +141,23 @@ class ConvectiveFlux:
     def timestep(self, sol):
         """
         Multi-D CFL timestep for unsplit FV:
-          dt = CFL / max_x,y,z ( a_x/dx + a_y/dy + a_z/dz )
-        with a_d = |v_d| + signal_speed(prims, axis=d)
+          dt = CFL / max( sum_d a_d / dx )
+        with a_d = |v_d| + signal_speed(prims, axis=d).
+        If ignore_singleton_axes is True, axes of size 1 are skipped.
         """
         eq = self.eq_manage
         prim = eq.get_primitives_from_conservatives(sol)
-
-        # velocities from active block (no hard-coded 1,2,3)
-        u = prim[eq.vel_ids[0]]
-        v = prim[eq.vel_ids[1]] if len(eq.vel_ids) > 1 else 0.0
-        w = prim[eq.vel_ids[2]] if len(eq.vel_ids) > 2 else 0.0
-
-        a_x = jnp.abs(u) + eq.get_signal_speed(prim, axis=0)
-        a_y = jnp.abs(v) + eq.get_signal_speed(prim, axis=1) if sol.ndim >= 3 else 0.0
-        a_z = jnp.abs(w) + eq.get_signal_speed(prim, axis=2) if sol.ndim >= 4 else 0.0
-
         dx = float(self.dx_o)
-        dy = float(self.dx_o)
-        dz = float(self.dx_o)
 
-        inv_dt_local = a_x / dx
-        if sol.ndim >= 3:
-            inv_dt_local = inv_dt_local + a_y / dy
-        if sol.ndim >= 4:
-            inv_dt_local = inv_dt_local + a_z / dz
+        inv_dt_local = 0.0
+        for d in range(sol.ndim - 1):               # spatial axes only
+            if self.ignore_singleton_axes and sol.shape[d + 1] == 1:
+                continue
+            vel = prim[eq.vel_ids[d]] if len(eq.vel_ids) > d else 0.0
+            a_d = jnp.abs(vel) + eq.get_signal_speed(prim, axis=d)
+            inv_dt_local = inv_dt_local + a_d / dx
 
         inv_dt_max = jnp.max(inv_dt_local)
-
         dt = eq.cfl / (inv_dt_max + eq.eps)
         return dt
 

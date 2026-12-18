@@ -17,6 +17,29 @@ def _accelerations_from_update(eq, U0, U1, dt):
     return mom / (rho * dt)
 
 
+def test_fft_selfgravity_uses_physical_cell_spacing():
+    n = 16
+    eq = dh.equationmanager.EquationManager()
+    eq.mesh_shape = [n, n, 1]
+
+    x = jnp.arange(n, dtype=jnp.float32)[:, None, None]
+    rho = 1.0 + 0.1 * jnp.cos(2.0 * jnp.pi * x / n)
+    rho = jnp.broadcast_to(rho, (n, n, 1))
+    W = jnp.stack([rho, jnp.zeros_like(rho), jnp.zeros_like(rho),
+                   jnp.zeros_like(rho), jnp.ones_like(rho)])
+    U = eq.get_conservatives_from_primitives(W)
+
+    coarse = FFTSelfGravityForce(eq, dx=1.0)
+    fine = FFTSelfGravityForce(eq, dx=0.5)
+    dt = 1e-3
+    U_coarse, _ = coarse.force(0, U, {}, dt)
+    U_fine, _ = fine.force(0, U, {}, dt)
+    a_coarse = _accelerations_from_update(eq, U, U_coarse, dt)
+    a_fine = _accelerations_from_update(eq, U, U_fine, dt)
+
+    np.testing.assert_allclose(a_fine, 0.5 * a_coarse, rtol=1e-5, atol=1e-7)
+
+
 def test_fft_and_mg_selfgravity_agree_on_small_blob():
     shape = (32, 32, 32)
     eq = dh.equationmanager.EquationManager()
